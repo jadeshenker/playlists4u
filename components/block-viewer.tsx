@@ -143,6 +143,19 @@ function CloseButton({ onClick, className }: { onClick: () => void; className: s
   )
 }
 
+function ArenaLink({ blockId }: { blockId: number }) {
+  return (
+    <a
+      href={`https://www.are.na/block/${blockId}`}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="link shrink-0"
+    >
+      are.na
+    </a>
+  )
+}
+
 function BlockDetails({
   block,
   textClassName = "",
@@ -172,7 +185,10 @@ function BlockDetails({
       <div className={`flex flex-col gap-2 ${textClassName}`}>
         <p className="font-semibold">{block.title || "--"}</p>
         <p className="text-gray-500">{block.description || "--"}</p>
-        <p className="text-gray-400">added {formatAddedAt(block.addedAt)}</p>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-gray-400">added {formatAddedAt(block.addedAt)}</p>
+          <ArenaLink blockId={block.id} />
+        </div>
       </div>
     </div>
   )
