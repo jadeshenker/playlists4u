@@ -1,14 +1,15 @@
 import { cache } from "react"
 
 const ARENA_API_BASE = "https://api.are.na/v2"
+const ARENA_V3_API_BASE = "https://api.are.na/v3"
 
 /** The "channel of channels" — each sub-channel is one playlist. */
 export const PLAYLISTS_CHANNEL_SLUG = "playlists4u"
 
-export async function arenaFetch(path: string, init?: RequestInit) {
+export async function arenaFetch(path: string, init?: RequestInit, base = ARENA_API_BASE) {
   const accessToken = process.env.ARENA_ACCESS_TOKEN
 
-  const response = await fetch(`${ARENA_API_BASE}${path}`, {
+  const response = await fetch(`${base}${path}`, {
     ...init,
     headers: {
       ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
@@ -218,12 +219,19 @@ function extractContentImageUrl(block: ArenaContentItem): string | null {
  * has one, otherwise its text (falling back to its source URL for link
  * blocks with no body text). Blocks with neither are dropped.
  */
-function toContentBlock(block: ArenaContentItem): ArenaContentBlock | null {
+function toContentBlock(
+  block: ArenaContentItem,
+  markdownDescriptions?: Map<number, string | null>
+): ArenaContentBlock | null {
   // Are.na falls back to the literal string "Untitled" for blocks with no
   // real title — treat that the same as no title at all.
   const rawTitle = block.generated_title ?? block.title ?? null
   const title = rawTitle && rawTitle.trim().toLowerCase() !== "untitled" ? rawTitle : null
-  const description = block.metadata?.description?.trim() || null
+  const description =
+    (markdownDescriptions?.has(block.id)
+      ? markdownDescriptions.get(block.id)
+      : block.metadata?.description
+    )?.trim() || null
   const addedAt = block.connected_at ?? null
   const youtubeId = extractYoutubeId(block)
   const base = { id: block.id, title, description, addedAt, youtubeId }
@@ -262,6 +270,38 @@ async function fetchChannel(slug: string, per: number): Promise<ArenaChannelResp
   return {
     ...channel,
     contents: sortByConnectedAtDesc(contents ?? []),
+  }
+}
+
+type ArenaV3Description = { markdown?: string | null } | null
+
+/**
+ * The markdown source of a channel's description and its blocks'
+ * descriptions, from the v3 API. v2's `metadata.description` mangles some
+ * markdown — e.g. it drops angle-bracketed link URLs, turning
+ * `[text](<https://…>)` into `[text]()` — while v3 returns it as written.
+ * Returns null if v3 can't be reached, so callers fall back to v2's copy.
+ */
+async function fetchMarkdownDescriptions(
+  slug: string,
+  per: number
+): Promise<{ channel: string | null; blocks: Map<number, string | null> } | null> {
+  try {
+    const [channelResponse, contentsResponse] = await Promise.all([
+      arenaFetch(`/channels/${slug}`, undefined, ARENA_V3_API_BASE),
+      arenaFetch(`/channels/${slug}/contents?per=${per}`, undefined, ARENA_V3_API_BASE),
+    ])
+    const channel = (await channelResponse.json()) as { description?: ArenaV3Description }
+    const { data } = (await contentsResponse.json()) as {
+      data?: { id: number; description?: ArenaV3Description }[]
+    }
+    const blocks = new Map(
+      (data ?? []).map((block) => [block.id, block.description?.markdown ?? null])
+    )
+    return { channel: channel.description?.markdown ?? null, blocks }
+  } catch (error) {
+    console.error("Failed to fetch markdown descriptions from Are.na v3", error)
+    return null
   }
 }
 
@@ -354,12 +394,13 @@ export const fetchPlaylistBySlug = cache(async function fetchPlaylistBySlug(
   const nextPlaylist =
     matchIndex < subChannels.length - 1 ? toNeighbor(subChannels[matchIndex + 1]) : null
 
-  const channel = await fetchChannel(match.slug, 100)
+  const [channel, markdownDescriptions] = await Promise.all([
+    fetchChannel(match.slug, 100),
+    fetchMarkdownDescriptions(match.slug, 100),
+  ])
   const contents = channel.contents ?? []
 
-  const trackIds = contents
-    .map(extractSpotifyTrackId)
-    .filter((id): id is string => id !== null)
+  const trackIds = contents.map(extractSpotifyTrackId).filter((id): id is string => id !== null)
 
   // The Are.na image attached to each Spotify block is its album art —
   // Are.na scrapes it straight from Spotify's oEmbed when the link is added.
@@ -371,7 +412,8 @@ export const fetchPlaylistBySlug = cache(async function fetchPlaylistBySlug(
 
   // A board with no Spotify tracks but some YouTube links is a video board —
   // its YouTube blocks play as the queue rather than living in the grid.
-  const isVideoBoard = trackIds.length === 0 && contents.some((block) => extractYoutubeId(block) !== null)
+  const isVideoBoard =
+    trackIds.length === 0 && contents.some((block) => extractYoutubeId(block) !== null)
   const videoTracks: ArenaVideoTrack[] = isVideoBoard
     ? contents.flatMap((block) => {
         const youtubeId = extractYoutubeId(block)
@@ -385,12 +427,16 @@ export const fetchPlaylistBySlug = cache(async function fetchPlaylistBySlug(
   const otherBlocks = contents
     .filter((block) => extractSpotifyTrackId(block) === null)
     .filter((block) => !isVideoBoard || extractYoutubeId(block) === null)
-    .map(toContentBlock)
+    .map((block) => toContentBlock(block, markdownDescriptions?.blocks))
     .filter((block): block is ArenaContentBlock => block !== null)
 
-  const { tags, rest: description } = splitDescriptionTags(channel.metadata?.description)
+  const { tags, rest: description } = splitDescriptionTags(
+    markdownDescriptions?.channel ?? channel.metadata?.description
+  )
 
-  const arenaUrl = channel.user?.slug ? `https://www.are.na/${channel.user.slug}/${channel.slug}` : null
+  const arenaUrl = channel.user?.slug
+    ? `https://www.are.na/${channel.user.slug}/${channel.slug}`
+    : null
 
   return {
     title: match.title ?? match.slug,

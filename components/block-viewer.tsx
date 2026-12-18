@@ -5,6 +5,7 @@ import { createPortal } from "react-dom"
 import { useBlockViewer } from "@/components/block-viewer-provider"
 import { useTrackPlayer } from "@/components/track-player-provider"
 import { PlayIcon } from "@/components/play-icons"
+import Markdown from "@/components/markdown"
 import type { ArenaContentBlock } from "@/lib/arena"
 import { formatAddedAt } from "@/lib/format"
 
@@ -184,7 +185,9 @@ function BlockDetails({
       </div>
       <div className={`flex flex-col gap-2 ${textClassName}`}>
         <p className="font-semibold">{block.title || "--"}</p>
-        <p className="text-gray-500">{block.description || "--"}</p>
+        <p className="text-gray-500">
+          {block.description ? <Markdown>{block.description}</Markdown> : "--"}
+        </p>
         <div className="flex items-center justify-between gap-2">
           <p className="text-gray-400">added {formatAddedAt(block.addedAt)}</p>
           <ArenaLink blockId={block.id} />

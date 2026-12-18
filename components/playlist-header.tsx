@@ -2,6 +2,7 @@
 
 import Image from "next/image"
 import Link from "next/link"
+import Markdown from "@/components/markdown"
 import { useEffect, useRef, useState, type ReactNode } from "react"
 
 type PlaylistHeaderProps = {
@@ -185,7 +186,7 @@ export default function PlaylistHeader({
             <span className="text-gray-500">tags</span>
             <span>{tags.length > 0 ? tags.join(" / ") : "--"}</span>
             <span className="text-gray-500">description</span>
-            <span>{description || "--"}</span>
+            <span>{description ? <Markdown>{description}</Markdown> : "--"}</span>
             <span className="text-gray-500">link</span>
             {link ? (
               <a href={link} target="_blank" rel="noopener noreferrer" className="link truncate">
